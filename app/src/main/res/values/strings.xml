@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DX</string>
+    <string name="xposed_description">欢迎使用DX微信美化模块，基于自研极简DL-UI设计；本项目为公益免费项目，无需付费，</string>
+</resources>

@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>DX</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="duo-topbar">
+    <div class="topbar-left">
+      <button id="btnCollapse" class="icon-btn" title="折叠侧边栏" aria-label="折叠侧边栏">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <span class="brand-name">DX</span>
+      <span id="verPill" class="ver-pill">v1.0.5</span>
+      <span id="statusBadge" class="status-badge">读取中</span>
+    </div>
+    <div class="topbar-actions">
+      <button id="btnFlipRail" class="icon-btn" title="左右切换侧边栏">⇄</button>
+      <button id="btnTheme" class="icon-btn" title="切换浅色/深色">◐</button>
+    </div>
+  </header>
+
+  <div class="duo-shell">
+    <nav class="duo-rail" aria-label="主导航">
+      <button class="rail-tab active" data-tab="overview">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.8"/><rect x="14" y="14" width="7" height="7" rx="1.8"/></svg>
+        <span>概览</span>
+      </button>
+      <button class="rail-tab" data-tab="switches">
+        <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="6"/><circle cx="16" cy="12" r="3"/></svg>
+        <span>开关</span>
+      </button>
+      <button class="rail-tab" data-tab="logs">
+        <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        <span>日志</span>
+      </button>
+      <button class="rail-tab" data-tab="about">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10v6M12 7h.01"/></svg>
+        <span>关于</span>
+      </button>
+      <div id="railFooter" class="rail-footer">DX 1.0.5<br/>阿詀</div>
+    </nav>
+
+    <main class="duo-stage">
+      <!-- 1. 概览 -->
+      <section id="tab-overview" class="page-section active">
+        <div class="sec-head">
+          <h2>运行概览</h2>
+          <span id="lastSyncText" class="sec-sub">实时状态</span>
+        </div>
+
+        <div id="diagBannerHost" class="diag-banner-host"></div>
+
+        <div id="pendingBanner" class="notice-banner hidden">
+          模块存在待生效变更，请手动重启手机一次后生效。
+        </div>
+
+        <div id="onboardingCard" class="miuix-card guide-card hidden">
+          <div class="guide-head">
+            <span class="guide-pill"><span class="guide-dot"></span>Zygisk · 新手 3 步上手</span>
+            <button id="btnDismissGuide" class="guide-close" type="button">不再提示 ×</button>
+          </div>
+          <div class="guide-sub">无需独立 App · 完成以下检查后打开微信，即自动进入 5 步点线引导。</div>
+          <div class="guide-step">
+            <span id="guideBadge1" class="guide-num">1</span>
+            <div class="guide-text">
+              <div class="guide-title">开启主微信 / 分身独立注入开关</div>
+              <div id="guideDesc1" class="guide-desc">确认下方总开关与主微信/分身开关按需开启</div>
+            </div>
+            <button id="btnGuideScope" class="guide-action" type="button">查看开关</button>
+          </div>
+          <div class="guide-step">
+            <span class="guide-num">2</span>
+            <div class="guide-text">
+              <div class="guide-title">配置课程表导入与取件码自动识别</div>
+              <div class="guide-desc">在「开关」页可直接导入课表文件，并开启 Root 自动扫描短信取件码</div>
+            </div>
+            <button id="btnGuideSyncPickup" class="guide-action" type="button">前往开关</button>
+          </div>
+          <div class="guide-step">
+            <span class="guide-num">3</span>
+            <div class="guide-text">
+              <div class="guide-title">打开微信完成新手向导 &amp; 内置教务抓课</div>
+              <div class="guide-desc">微信内已内置拾光 175+ 高校教务 WebView，全程无需独立 App</div>
+            </div>
+            <button id="btnGuideRestartWc" class="guide-action" type="button">重启微信</button>
+          </div>
+        </div>
+
+        <div class="miuix-card">
+          <div class="setting-row">
+            <div class="row-text">
+              <div class="row-title">启用 DX 模块</div>
+              <div class="row-sub">全局总开关，重启对应微信后立即生效</div>
+            </div>
+            <input id="swMasterOverview" type="checkbox" class="miuix-switch" />
+          </div>
+          <div class="setting-row">
+            <div class="row-text">
+              <div class="row-title">主微信进程注入</div>
+              <div class="row-sub">控制主系统（User 0）微信注入，关闭后主微信保持原版</div>
+            </div>
+            <input id="swPrimaryOverview" type="checkbox" class="miuix-switch" />
+          </div>
+          <div class="setting-row">
+            <div class="row-text">
+              <div class="row-title">微信分身进程注入</div>
+              <div class="row-sub">控制应用分身/双开微信注入，与主微信完全独立</div>
+            </div>
+            <input id="swDualOverview" type="checkbox" class="miuix-switch" />
+          </div>
+        </div>
+
+        <div class="miuix-grid">
+          <div class="stat-card">
+            <div class="stat-label">模块状态</div>
+            <div id="statModState" class="stat-value ok">--</div>
+            <div id="statModSub" class="stat-sub">检测中</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">微信进程</div>
+            <div id="statWcPid" class="stat-value">--</div>
+            <div id="statWcPush" class="stat-sub">推送进程: --</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">微信版本</div>
+            <div id="statWcVer" class="stat-value accent">--</div>
+            <div id="statWcCode" class="stat-sub">VersionCode: --</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">支持版本</div>
+            <div class="stat-value">8.0.79–81+</div>
+            <div class="stat-sub">跨版本自适应</div>
+          </div>
+        </div>
+
+        <div class="miuix-card" id="v2PackCard">
+          <div class="card-title-row">
+            <div class="card-title" style="margin:0;">V2 主题 / 框架包（模块级接管）</div>
+            <span id="v2StatusPill" class="mini-pill">读取中</span>
+          </div>
+          <div class="card-desc">V2 主题 / 框架包存放目录：/sdcard/Download/DX_2/（仅扫描该目录）；V1 轻量主题请放 /sdcard/Download/DX_1/ 并在微信内热导入。V2 通过 Root 原子同步至主微信与分身，重启微信冷启动接管（优先级 V2 &gt; V1，2 次闪退自动熔断）。</div>
+
+          <div id="v2TripBanner" class="diag-banner is-danger hidden" style="margin-bottom:8px;">
+            <div class="diag-head">
+              <span class="diag-pill"><span class="diag-dot"></span>崩溃熔断已触发</span>
+              <span class="diag-code">BOOT_GUARD</span>
+            </div>
+            <div id="v2TripReason" class="diag-body">连续两次启动未稳定，已自动熔断并回退默认 DL-UI</div>
+          </div>
+
+          <div id="v2InfoBox" class="v2-info-box hidden">
+            <div id="v2PackTitle" class="v2-pack-title">--</div>
+            <div id="v2PackMeta" class="v2-pack-meta">--</div>
+            <div id="v2RuntimeDiag" class="v2-runtime-diag hidden">--</div>
+          </div>
+
+          <div id="v2ToggleRow" class="setting-row hidden">
+            <div class="row-text">
+              <div class="row-title">启用 V2 冷启动接管</div>
+              <div class="row-sub">关闭后重启微信即恢复默认 DL-UI（保留已导入包体）</div>
+            </div>
+            <input id="swV2Enabled" type="checkbox" class="miuix-switch" />
+          </div>
+
+          <div class="btn-bar" style="margin-top:8px;">
+            <button id="btnV2Scan" class="miuix-btn btn-primary" type="button">扫描 /sdcard/Download/DX_2</button>
+            <button id="btnV2RestartWc" class="miuix-btn btn-primary-soft" type="button">一键重启微信生效</button>
+          </div>
+
+          <div id="v2ScanList" class="v2-scan-list hidden"></div>
+
+          <div class="v2-path-row">
+            <input id="v2PathInput" type="text" class="v2-path-input" placeholder="/sdcard/Download/DX_2/pack.dxtheme" />
+            <button id="btnV2InstallPath" class="miuix-btn btn-primary-soft v2-path-btn" type="button">路径导入</button>
+          </div>
+
+          <div id="v2DangerBar" class="btn-bar hidden" style="margin-top:8px;">
+            <button id="btnV2ClearTrip" class="miuix-btn btn-primary-soft hidden" type="button">清除熔断标记</button>
+            <button id="btnV2Remove" class="miuix-btn btn-danger-soft" type="button">一键回滚默认 DL-UI</button>
+          </div>
+        </div>
+
+        <div class="miuix-card">
+          <div class="card-title">快捷操作</div>
+          <div class="card-desc">修改设置后重启微信即生效；关闭模块默认自动清理临时 Hook 缓存痕迹。课程表独立导入与取件码自动识别已统一收纳在左侧「开关」菜单。</div>
+          <div class="btn-bar">
+            <button id="btnRestartWechat" class="miuix-btn btn-primary">重启微信</button>
+            <button id="btnStopWechat" class="miuix-btn btn-danger-soft">停止微信</button>
+            <button id="btnRefresh" class="miuix-btn btn-primary-soft">刷新状态</button>
+          </div>
+          <div class="btn-bar" style="margin-top:8px;">
+            <button id="btnGoSwitchesHub" class="miuix-btn btn-primary-soft">课表与取件码开关</button>
+            <button id="btnCleanupTraces" class="miuix-btn btn-danger-soft">清理 Hook 痕迹</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. 开关 -->
+      <section id="tab-switches" class="page-section">
+        <div class="sec-head">
+          <h2>模块开关</h2>
+          <span class="sec-sub">即时自动保存</span>
+        </div>
+
+        <div class="miuix-card">
+          <div class="card-title">账号与进程范围</div>
+          <div class="setting-row">
+            <div class="row-text">
+              <div class="row-title">总开关</div>
+              <div class="row-sub">关闭后主微信与分身均保持原版运行</div>
+            </div>
+            <input id="swEnabled" type="checkbox" class="miuix-switch" data-key="INJECT_ENABLED" />
+          </div>
+          <div class="setting-row">
+            <div class="row-text">
+              <div class="row-title">主微信进程注入</div>
+              <div class="row-sub">仅控制主系统（User 0）微信进程是否注入</div>
+            </div>
+            <input id="swPrimary" type="checkbox" class="miuix-switch" data-key="INJECT_PRIMARY" />
+          </div>
+          <div class="setting-row">
+            <div class="row-text">
+              <div class="row-title">微信分身进程注入</div>
+              <div class="row-sub">仅控制应用分身/双开（User 999 等）微信进程是否注入</div>
+            </div>
+            <input id="swDual" type="checkbox" class="miuix-switch" data-key="INJECT_DUAL" />
+          </div>
+        </div>
+
+        <div class="miuix-card">
+          <div class="card-title-row">
+            <div class="card-title" style="margin:0;">课程表导入与管理</div>
+            <span id="schedCountBadge" class="mini-pill">0 节课程</span>
+          </div>
+          <div class="setting-row">
+            <div class="row-text">
+              <div class="row-title">启用课程表功能</div>
+              <div class="row-sub">Zygisk 独立模式无需独立 App，可直接在此导入课表文件，或在微信「DX设置 → 功能」内直连拾光 175+ 高校教务</div>
+            </div>
+            <input id="swScheduleEnabled" type="checkbox" class="miuix-switch" data-key="SCHEDULE_ENABLED" />
+          </div>
+          <input id="fileScheduleInput" type="file" accept=".wakeup_schedule,.ics,.json,.txt,*/*" class="hidden" />
+          <div class="btn-bar" style="margin-top:8px;">
+            <button id="btnImportScheduleFile" class="miuix-btn btn-primary" type="button">选择课表文件导入 (.wakeup / .ics / .json)</button>
+            <button id="btnToggleSchedulePaste" class="miuix-btn btn-primary-soft" type="button">粘贴文本导入</button>
+          </div>
+          <div id="schedulePasteBox" class="paste-box hidden">
+            <textarea id="schedulePasteArea" class="miuix-textarea" rows="4" placeholder="粘贴 WakeUp (.wakeup_schedule)、iCalendar (.ics) 或 DX JSON 课表文本..."></textarea>
+            <div class="btn-bar" style="margin-top:6px;">
+              <button id="btnSubmitSchedulePaste" class="miuix-btn btn-primary" type="button">确认导入并同步至微信</button>
+              <button id="btnCancelSchedulePaste" class="miuix-btn" type="button">收起</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="miuix-card">
+          <div class="card-title-row">
+            <div class="card-title" style="margin:0;">取件码自动识别（Root 独立通道）</div>
+            <span id="pickupCountBadge" class="mini-pill">待取 0 件</span>
+          </div>
+          <div class="setting-row">
+            <div class="row-text">
+              <div class="row-title">启用后台自动识别取件码</div>
+              <div class="row-sub">无需独立 App，模块后台定时静默抓取取件码并同步至主微信与分身个人页，自动过滤登录验证码</div>
+            </div>
+            <input id="swPickupAuto" type="checkbox" class="miuix-switch" data-key="PICKUP_AUTO_ENABLED" />
+          </div>
+          <div class="setting-row">
+            <div class="row-text">
+              <div class="row-title">读取系统短信箱 (SMS)</div>
+              <div class="row-sub">通过 Root 读取最近快递取件短信（绕过系统敏感通知屏蔽）</div>
+            </div>
+            <input id="swPickupSms" type="checkbox" class="miuix-switch" data-key="PICKUP_SMS_ENABLED" />
+          </div>
+          <div class="setting-row">
+            <div class="row-text">
+              <div class="row-title">读取系统通知栏 (Notification)</div>
+              <div class="row-sub">捕获菜鸟、丰巢、顺丰、兔喜等快递 App 推送的取件通知</div>
+            </div>
+            <input id="swPickupNotif" type="checkbox" class="miuix-switch" data-key="PICKUP_NOTIF_ENABLED" />
+          </div>
+          <div class="btn-bar" style="margin-top:8px;">
+            <button id="btnSyncPickup" class="miuix-btn btn-primary" type="button">立即扫描短信与通知取件码</button>
+          </div>
+        </div>
+
+        <div class="miuix-card">
+          <div class="card-title">子进程与日志</div>
+          <div class="setting-row">
+            <div class="row-text">
+              <div class="row-title">主进程生效</div>
+              <div class="row-sub">在微信主界面与聊天功能中启用</div>
+            </div>
+            <input id="swMain" type="checkbox" class="miuix-switch" data-key="INJECT_MAIN" />
+          </div>
+          <div class="setting-row">
+            <div class="row-text">
+              <div class="row-title">推送进程生效</div>
+              <div class="row-sub">在微信后台推送进程中保持同步</div>
+            </div>
+            <input id="swPush" type="checkbox" class="miuix-switch" data-key="INJECT_PUSH" />
+          </div>
+          <div class="setting-row">
+            <div class="row-text">
+              <div class="row-title">写入运行日志</div>
+              <div class="row-sub">记录模块启动与诊断信息便于排查</div>
+            </div>
+            <input id="swLogFile" type="checkbox" class="miuix-switch" data-key="LOG_FILE_ENABLED" />
+          </div>
+        </div>
+
+        <div class="miuix-card">
+          <div class="card-title">配置维护</div>
+          <div class="card-desc">如配置异常，可一键恢复模块默认开关状态。</div>
+          <div class="btn-bar">
+            <button id="btnResetCfg" class="miuix-btn btn-danger-soft">恢复默认配置</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. 日志 -->
+      <section id="tab-logs" class="page-section">
+        <div class="sec-head">
+          <h2>日志维护</h2>
+          <span class="sec-sub">支持导出至下载目录</span>
+        </div>
+
+        <div class="miuix-card">
+          <div class="chip-bar">
+            <button class="filter-chip active" data-src="all" data-filter="all">全部日志</button>
+            <button class="filter-chip" data-src="module" data-filter="all">模块日志</button>
+            <button class="filter-chip" data-src="logcat" data-filter="all">系统日志</button>
+            <button class="filter-chip" data-src="all" data-filter="err">仅警告/错误</button>
+          </div>
+
+          <pre id="logConsole" class="log-console">正在加载日志...</pre>
+
+          <div class="btn-bar">
+            <button id="btnLogRefresh" class="miuix-btn btn-primary-soft">刷新日志</button>
+            <button id="btnLogExport" class="miuix-btn btn-primary">导出到下载</button>
+            <button id="btnLogClear" class="miuix-btn btn-danger-soft">清空日志</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. 关于 -->
+      <section id="tab-about" class="page-section">
+        <div class="sec-head">
+          <h2>关于 DX</h2>
+          <span class="sec-sub">版本与环境</span>
+        </div>
+
+        <div class="miuix-card">
+          <div class="about-hero">
+            <div class="about-logo">DX</div>
+            <div>
+              <div class="about-title">DX · 点线 UI</div>
+              <div class="about-sub">通过简单的卡片，线条布局框架，来实现界面的美化与提高可读性</div>
+            </div>
+          </div>
+          <div class="kv-row"><span class="kv-k">版本</span><span id="aboutVer" class="kv-v">1.0.5</span></div>
+          <div class="kv-row"><span class="kv-k">作者</span><span class="kv-v">阿詀</span></div>
+          <div class="kv-row"><span class="kv-k">Zygisk 引擎</span><span id="aboutZygisk" class="kv-v">--</span></div>
+          <div class="kv-row"><span class="kv-k">兼容微信</span><span class="kv-v">8.0.79 / 8.0.80 / 8.0.81+</span></div>
+          <div class="kv-row"><span class="kv-k">当前微信</span><span id="aboutWechat" class="kv-v">--</span></div>
+          <div class="kv-row"><span class="kv-k">Android 系统</span><span id="aboutAndroid" class="kv-v">--</span></div>
+          <div class="kv-row"><span class="kv-k">内核版本</span><span id="aboutKernel" class="kv-v">--</span></div>
+        </div>
+
+        <div class="miuix-card">
+          <div class="card-title">使用说明</div>
+          <div class="card-desc">
+            1. 确认总开关处于开启状态并重启微信。<br/>
+            2. 进入微信「我 → 设置 → DX设置」或首页右上角「+」菜单即可配置所有功能。<br/>
+            3. 如遇问题，可在「日志」页点击「导出到下载」将日志文件发送反馈。
+          </div>
+          <div class="btn-bar" style="margin-top:8px;">
+            <button id="btnReplayGuide" class="miuix-btn btn-primary-soft" type="button">重新显示新手 3 步引导</button>
+          </div>
+        </div>
+
+        <div class="miuix-card">
+          <div class="card-title">开源仓库调用与致谢</div>
+          <div class="card-desc">DX 为公益免费项目，衷心感谢以下 GitHub 开源项目及各位作者的底层支持与交互设计启发：</div>
+          <div class="oss-list">
+            <div class="oss-item"><div class="oss-head"><span class="oss-repo">LSPosed/LSPlant</span><span class="oss-author">致谢 LSPosed 团队</span></div><div class="oss-desc">ART 运行时 Java 方法 Hook 引擎（Zygisk 独立版核心）</div></div>
+            <div class="oss-item"><div class="oss-head"><span class="oss-repo">libxposed/api</span><span class="oss-author">致谢 LSPosed 团队</span></div><div class="oss-desc">新一代 Xposed API 102 标准模块接口</div></div>
+            <div class="oss-item"><div class="oss-head"><span class="oss-repo">jmpews/Dobby</span><span class="oss-author">致谢 jmpews</span></div><div class="oss-desc">跨平台轻量 Native Inline Hook 框架</div></div>
+            <div class="oss-item"><div class="oss-head"><span class="oss-repo">LuckyPray/DexKit</span><span class="oss-author">致谢 LuckyPray</span></div><div class="oss-desc">高性能跨版本 DEX 字节码检索与锚点扫描</div></div>
+            <div class="oss-item"><div class="oss-head"><span class="oss-repo">topjohnwu/zygisk-module-sample</span><span class="oss-author">致谢 topjohnwu &amp; KSU/ReZygisk 社区</span></div><div class="oss-desc">Zygisk 模块注入接口规范</div></div>
+            <div class="oss-item"><div class="oss-head"><span class="oss-repo">ShiGuangSchedule/shiguang_warehouse</span><span class="oss-author">致谢 拾光课程表团队</span></div><div class="oss-desc">175+ 高校教务课表适配仓库与 JS Bridge 协议</div></div>
+            <div class="oss-item"><div class="oss-head"><span class="oss-repo">HaoZai000/edu-ai-dock</span><span class="oss-author">致谢 HaoZai000</span></div><div class="oss-desc">高校教务 AI 课表抓取兼容协议与索引</div></div>
+            <div class="oss-item"><div class="oss-head"><span class="oss-repo">emilkowalski/sonner</span><span class="oss-author">致谢 Emil Kowalski</span></div><div class="oss-desc">堆叠式轻提示动效设计参考（DotLineSonnerHost）</div></div>
+            <div class="oss-item"><div class="oss-head"><span class="oss-repo">pacocoursey/cmdk</span><span class="oss-author">致谢 Paco Coursey</span></div><div class="oss-desc">命令面板模糊搜索评分交互参考（DxCommandScore）</div></div>
+            <div class="oss-item"><div class="oss-head"><span class="oss-repo">barvian/number-flow</span><span class="oss-author">致谢 Maxwell Barvian</span></div><div class="oss-desc">数字平滑滚动加载动效参考（DotLineNumberFlowView）</div></div>
+            <div class="oss-item"><div class="oss-head"><span class="oss-repo">gpbl/react-day-picker</span><span class="oss-author">致谢 Giampaolo Bellavite</span></div><div class="oss-desc">极简日历单日点选视图参考（DotLineCalendarPickerView）</div></div>
+            <div class="oss-item"><div class="oss-head"><span class="oss-repo">clauderic/dnd-kit</span><span class="oss-author">致谢 Clauderic Demers</span></div><div class="oss-desc">负一屏卡片自由拖拽排序交互参考</div></div>
+            <div class="oss-item"><div class="oss-head"><span class="oss-repo">floating-ui/floating-ui</span><span class="oss-author">致谢 Floating UI 团队</span></div><div class="oss-desc">悬浮胶囊菜单动态锚点定位思想</div></div>
+            <div class="oss-item"><div class="oss-head"><span class="oss-repo">davidjerleke/embla-carousel</span><span class="oss-author">致谢 David Jerleke</span></div><div class="oss-desc">平滑物理惯性滚动与弹性曲线参考</div></div>
+            <div class="oss-item"><div class="oss-head"><span class="oss-repo">react-dropzone/react-dropzone</span><span class="oss-author">致谢 react-dropzone 团队</span></div><div class="oss-desc">文件选取与导入交互模式参考</div></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="miuix-toast hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>
