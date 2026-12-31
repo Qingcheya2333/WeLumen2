@@ -117,6 +117,9 @@ internal fun DxPanelSession.renderAppearancePage() {
     masterCard.addView(filterBarRow)
     contentBox.addView(masterCard)
 
+    // Lumen 主题入口：直接放在外观主页顶层，避免用户找不到（原入口在「聊天视觉」子页）
+    addFeatureGroupCard("Lumen 浅色毛玻璃主题", listOf("lumen_theme"))
+
     contentBox.addView(MiuiWidgets.makeSectionHeader(activity, "外观与视觉分组", palette, dpPx))
     val hubCard = MiuiWidgets.makeGroupCard(activity, palette, dpPx)
     hubCard.addView(makeNavRow(
