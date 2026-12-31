@@ -72,7 +72,7 @@ class LumenThemeFeature : BaseDxFeature() {
             try {
                 if (ctx.config.isFeatureEnabled(key)) {
                     tracked.add(act)
-                    val decor = act.window?.decorView
+                    val decor = act.window?.decorView as? ViewGroup
                     if (decor != null) {
                         decor.post { applyToActivity(act, decor, ctx) }
                     }
