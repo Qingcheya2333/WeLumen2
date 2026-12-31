@@ -53,12 +53,12 @@ internal class LumenPanelChrome(
 
         val left = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT).also { lp ->
+            layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT).also { lp ->
                 lp.gravity = Gravity.START or Gravity.TOP
                 lp.leftMargin = (15f * d).toInt()
+                lp.rightMargin = (15f * d + (34f * d).toInt() + (8f * d).toInt()).toInt()
                 lp.topMargin = (16f * d).toInt()
-                lp.width = 0
-                lp.weight = 1f
             }
         }
         left.addView(kickerView)

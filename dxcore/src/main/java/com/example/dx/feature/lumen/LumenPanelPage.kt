@@ -190,7 +190,7 @@ internal class LumenRowView(context: Context) : View(context) {
 
                 // 时间（右对齐）11sp
                 if (r.time.isNotEmpty()) {
-                    tp.typeface = Typeface.create(Typeface.DEFAULT, Typeface.DEFAULT_BOLD)
+                    tp.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                     tp.textSize = 11f * d
                     tp.color = LumenTheme.TXT_3
                     tp.textAlign = Paint.Align.RIGHT
