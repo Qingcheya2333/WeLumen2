@@ -1,15 +1,13 @@
 package com.example.dx.feature.lumen
 
 import android.app.Activity
+import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
@@ -17,12 +15,10 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.Button
-import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.TextView
 import android.view.ViewTreeObserver
 import com.example.dx.feature.BaseDxFeature
 import com.example.dx.feature.FeatureContext
@@ -35,31 +31,39 @@ import java.util.WeakHashMap
 private const val TAG = "LumenTheme"
 
 /**
- * Lumen 主题 —— 按 design-ref.html 1:1 还原：
- *  - 全局底色 F7F8FA，浅色状态栏
- *  - 主界面 LauncherUI：左侧 74dp 侧栏（LumenSideRailView 全自绘）+ 右侧 26dp 圆角白面板
- *  - 聊天页：毛玻璃层 + 绿色径向微光 + 气泡 13dp 圆角 + 输入框/发送按钮样式
- *  - 会话列表行：头像 42dp 圆角 12dp，名字 14sp 650，预览 12.5sp，时间 11sp，未读角标 FA5151
+ * Lumen 主题 —— 真正重建页面（照 NewUI 的做法）：
+ *  1. 侧栏 LumenSideRailView overlay 在 DecorView 上（74dp 圆角白栏，全部设计稿绘制）
+ *  2. 在微信 ViewPager 的每一页根容器上 addView 自建的 LumenPanelPage，
+ *     盖住原生页（原生页留在下面继续提供数据和点击）
+ *  3. 每页有：LumenPanelChrome（kicker/大标题/搜索框/加号菜单）+ 自建 ListView
+ *     （聊天列表 / 通讯录 / 发现 / 我），数据从微信原生视图和 WeChatRealDataProvider 读
  *
- * 关键点（来自 DX 的经验）：
- *  - 8.0.80 的 LauncherUI 布局树：DecorView → LinearLayout → FrameLayout(android.R.id.content)
- *    → 根布局（FrameLayout，含顶栏/ViewPager/底部 LauncherUIBottomTabView）
- *  - LauncherUIBottomTabView 是 ViewPager 同层兄弟，不是 ControlBar
- *  - 侧栏要 overlay 在 DecorView 上，而不是改 content 的 margin（改 margin 会触发线性布局重排导致崩溃）
+ * 关键：以前只加 overlay 不改原生页，所以原生顶栏/底部 Tab/列表都还露出来。
+ * 现在自建页 MATCH_PARENT 盖满整页（含原生顶栏位置），原生 UI 被盖住。
  */
 class LumenThemeFeature : BaseDxFeature() {
     override val key = "lumen_theme"
     override val displayName = "Lumen 浅色毛玻璃"
-    override val description = "F7F8FA 浅色主题：左侧 74dp 侧栏 + 26dp 圆角白面板 + 绿色径向微光 + 气泡圆角 + 渐变按钮"
-    override val riskNote = "与点线 UI 同时开启时可能叠加冲突，建议二选一"
+    override val description = "重建微信界面为设计稿风格：左侧 74dp 侧栏 + 26dp 圆角面板 + 聊天列表 / 通讯录 / 发现 / 我"
+    override val riskNote = "与点线 UI 同时开启会叠加，建议二选一"
 
     companion object {
         private val tracked = Collections.synchronizedSet(
             Collections.newSetFromMap(WeakHashMap<Activity, Boolean>())
         )
         @Volatile private var installed = false
-        private val main = Handler(Looper.getMainLooper())
     }
+
+    /** 每个 Activity 的运行状态 */
+    private class PageState {
+        var rail: LumenSideRailView? = null
+        var pager: ViewGroup? = null
+        var selectedTab = 0
+        val pages = arrayOfNulls<LumenPanelPage>(4)
+        var lastPageRoots = ArrayList<View>()
+    }
+
+    private val states = WeakHashMap<Activity, PageState>()
 
     override fun installHooks(ctx: FeatureContext): Int {
         if (installed) return 1
@@ -83,6 +87,7 @@ class LumenThemeFeature : BaseDxFeature() {
         }
         DxActivityLifecycleHub.registerOnDestroy("lumen-theme.on-destroy") { act ->
             tracked.remove(act)
+            states.remove(act)
         }
         DxLog.i(TAG, "LumenTheme hooks installed")
         return 1
@@ -100,6 +105,7 @@ class LumenThemeFeature : BaseDxFeature() {
             }
         }
         tracked.clear()
+        states.clear()
     }
 
     private fun dp(v: View, value: Float): Int = Math.round(
@@ -111,166 +117,311 @@ class LumenThemeFeature : BaseDxFeature() {
     )
 
     // ------------------------------------------------------------------
-    // 入口：Activity resume 后 200ms 再动手（等微信自己的布局完成）
-    // ------------------------------------------------------------------
     private fun applyToActivity(act: Activity, decor: ViewGroup, ctx: FeatureContext) {
         if (act.isFinishing || act.isDestroyed) return
         val cls = act.javaClass.name
-        val isLauncher = cls.contains("LauncherUI")
-        val isChat = cls.contains("Chatting")
-
-        tintWindow(act, decor, isChat)
-
-        if (isLauncher) {
-            // 延迟等微信第一次 layout 完成（避免在 0 宽高时改布局）
-            decor.postDelayed({
-                try {
-                    if (!act.isFinishing) applyLauncher(act, decor, ctx)
-                } catch (t: Throwable) { DxLog.w(TAG, "applyLauncher: ${t.message}") }
-            }, 220)
-        } else if (isChat) {
-            decor.postDelayed({
-                try {
-                    if (!act.isFinishing) applyChat(act, decor)
-                } catch (t: Throwable) { DxLog.w(TAG, "applyChat: ${t.message}") }
-            }, 120)
-        } else {
-            restyleInputs(decor)
+        if (!cls.contains("LauncherUI")) {
+            // 其他页面（聊天页等）只做轻度样式
+            tintWindow(act, decor)
+            return
         }
+        tintWindow(act, decor)
+        decorate(act, decor, ctx)
     }
 
-    private fun tintWindow(act: Activity, decor: ViewGroup, isChat: Boolean) {
+    private fun tintWindow(act: Activity, decor: ViewGroup) {
         try {
-            val w = act.window ?: return
-            val vis = decor.systemUiVisibility
-            decor.systemUiVisibility = vis or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-            w.setBackgroundDrawable(ColorDrawable(LumenTheme.BG))
-            if (isChat) attachGlass(act, decor)
-            if (android.os.Build.VERSION.SDK_INT >= 31) {
-                val lp = w.attributes
-                lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-                try {
-                    val f = WindowManager.LayoutParams::class.java.getField("blurBehindRadius")
-                    f.setInt(lp, 60)
-                } catch (_: Throwable) {}
-                w.attributes = lp
-            }
-        } catch (t: Throwable) { DxLog.w(TAG, "tintWindow: ${t.message}") }
-    }
-
-    private fun attachGlass(act: Activity, decor: ViewGroup) {
-        try {
-            if (decor.findViewWithTag<View>(LumenTheme.TAG_GLASS) != null) return
-            val glass = LumenGlassView(act)
-            glass.tag = LumenTheme.TAG_GLASS
-            glass.layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            decor.addView(glass, 0)
-        } catch (t: Throwable) { DxLog.w(TAG, "attachGlass: ${t.message}") }
-    }
-
-    // ------------------------------------------------------------------
-    // 主界面：侧栏 + 圆角面板
-    // ------------------------------------------------------------------
-
-    private fun applyLauncher(act: Activity, decor: ViewGroup, ctx: FeatureContext) {
-        if (decor.findViewWithTag<View>(LumenTheme.TAG_RAIL) != null) return
-
-        // 1. 面板圆角：把 LauncherUI 的根内容区套上 26dp 圆角白底 + clip
-        val content = decor.findViewById<ViewGroup>(android.R.id.content) ?: return
-        val root = content.getChildAt(0) as? ViewGroup
-        if (root != null) {
-            val gd = GradientDrawable()
-            gd.setColor(LumenTheme.WHITE)
-            gd.cornerRadius = LumenTheme.PANEL_RADIUS * density(act)
-            root.background = gd
-            root.clipToOutline = true
-        }
-
-        // 2. 侧栏：overlay 在 DecorView 上，用 paddingTop 避开状态栏
-        val statusBar = statusBarHeight(act)
-        val topInset = statusBar + dp(act, 8f)
-        val sideInset = dp(act, 10f)
-        val bottomInset = dp(act, 12f)
-
-        val rail = LumenSideRailView(
-            act,
-            labels = arrayOf("聊天", "通讯录", "发现", "我"),
-            badges = arrayOf(unreadTotal(), 0, 0, 0),
-            onClick = { idx -> switchTab(act, decor, idx) },
-            meName = "微信用户",
-            meId = ""
-        )
-        rail.tag = LumenTheme.TAG_RAIL
-
-        // 用 FrameLayout 包住 rail 以便留白（top 避状态栏，left 10dp）
-        val wrap = FrameLayout(act)
-        wrap.tag = LumenTheme.TAG_RAIL
-        wrap.setPadding(sideInset, topInset, 0, bottomInset)
-        wrap.addView(rail, FrameLayout.LayoutParams(
-            dp(act, LumenTheme.RAIL_W.toFloat()), ViewGroup.LayoutParams.MATCH_PARENT))
-
-        val lp = FrameLayout.LayoutParams(
-            dp(act, LumenTheme.RAIL_W.toFloat() + 10f),
-            ViewGroup.LayoutParams.MATCH_PARENT)
-        lp.gravity = Gravity.START
-        decor.addView(wrap, lp)
-
-        // 3. 内容区避让：给 content 祖孙加 paddingLeft = railW + gap，不 overflow
-        val railOffset = dp(act, LumenTheme.RAIL_W.toFloat() + 10f + LumenTheme.PANEL_GAP)
-        applyContentInset(root, railOffset, topInset, sideInset, bottomInset, act)
-
-        // 4. 监听视图树变化（列表滚动、新消息、切页），保持侧栏角标实时
-        installPreDraw(decor, rail, act, ctx)
-        DxLog.i(TAG, "launcher themed: rail=74dp role=left-panel radius=26dp offset=$railOffset")
-    }
-
-    private fun applyContentInset(
-        root: ViewGroup?,
-        left: Int, top: Int, right: Int, bottom: Int,
-        act: Activity
-    ) {
-        if (root == null) return
-        val lp = root.layoutParams
-        try {
-            if (lp is FrameLayout.LayoutParams) {
-                lp.leftMargin = left
-                lp.topMargin = top
-                lp.rightMargin = right
-                lp.bottomMargin = bottom
-                root.layoutParams = lp
-            } else if (lp is LinearLayout.LayoutParams) {
-                lp.leftMargin = left
-                lp.topMargin = top
-                lp.rightMargin = right
-                lp.bottomMargin = bottom
-                root.layoutParams = lp
-            }
+            decor.systemUiVisibility = decor.systemUiVisibility or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            act.window?.setBackgroundDrawable(ColorDrawable(LumenTheme.BG))
         } catch (_: Throwable) {}
     }
 
-    private fun switchTab(act: Activity, decor: ViewGroup, idx: Int) {
-        try {
-            // 优先 ViewPager.setCurrentItem（DX 已验证，8.0.80 可用）
-            val pager = findViewPager(decor)
-            if (pager != null) {
-                val m = pager.javaClass.getMethod("setCurrentItem",
-                    Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-                m.invoke(pager, idx, true)
-                return
+    // ------------------------------------------------------------------
+    // 主界面：侧栏 + 自建页接管
+    // ------------------------------------------------------------------
+    private fun decorate(act: Activity, decor: ViewGroup, ctx: FeatureContext) {
+        val st = states.getOrPut(act) { PageState() }
+
+        // 1. 侧栏（装饰层）
+        if (decor.findViewWithTag<View>(LumenTheme.TAG_RAIL) == null) {
+            val rail = LumenSideRailView(
+                act,
+                labels = arrayOf("聊天", "通讯录", "发现", "我"),
+                badges = arrayOf(-1, -1, -1, -1),
+                onClick = { idx -> selectTab(act, decor, st, idx, ctx) },
+                meName = readMeName(act),
+                meId = readMeId(act)
+            )
+            rail.tag = LumenTheme.TAG_RAIL
+            val h = dp(act, 0f)
+            val frame = FrameLayout(act)
+            frame.tag = LumenTheme.TAG_RAIL
+            frame.setPadding(dp(act, 10f), dp(act, 8f), 0, dp(act, 10f))
+            frame.addView(rail, FrameLayout.LayoutParams(
+                dp(act, LumenTheme.RAIL_W.toFloat()), ViewGroup.LayoutParams.MATCH_PARENT))
+            val lp = FrameLayout.LayoutParams(dp(act, LumenTheme.RAIL_W.toFloat() + 10f),
+                ViewGroup.LayoutParams.MATCH_PARENT)
+            lp.leftMargin = dp(act, 10f)
+            lp.topMargin = dp(act, 8f)
+            lp.bottomMargin = dp(act, 10f)
+            decor.addView(frame, lp)
+            st.rail = rail
+        }
+
+        // 2. 找到微信 ViewPager 并把自建页塞进去
+        val pager = findViewPager(decor)
+        if (pager == null) {
+            decor.postDelayed({
+                try { if (!act.isFinishing) decorate(act, decor, ctx) } catch (_: Throwable) {}
+            }, 300)
+            return
+        }
+        st.pager = pager
+        mountPages(act, decor, pager, st, ctx)
+        installPredraw(act, decor, st, ctx)
+    }
+
+    // ------------------------------------------------------------------
+    // 自建页挂载（照 NewUI M3PageHost 的模式）
+    // ------------------------------------------------------------------
+    private fun mountPages(act: Activity, decor: ViewGroup, pager: ViewGroup, st: PageState, ctx: FeatureContext) {
+        val roots = ArrayList<View>()
+        val n = pager.childCount
+        for (i in 0 until n) {
+            val root = pager.getChildAt(i)
+            roots.add(root)
+            if (i > 3) continue
+            val page = st.pages.getOrNull(i)
+            if (page != null && page.parent === root) {
+                page.visibility = View.VISIBLE
+                continue
             }
-            // 兜底：找 LauncherUIBottomTabView 的 tab 行 performClick
-            val tabRow = findNativeTabRow(decor)
-            if (tabRow != null && idx < tabRow.childCount) {
-                tabRow.getChildAt(idx)?.performClick()
+            // 去掉原生页的 padding / margin 造成的偏移
+            root.setPadding(0, 0, 0, 0)
+            val lp = root.layoutParams
+            if (lp is ViewGroup.MarginLayoutParams) {
+                lp.topMargin = 0
+                root.layoutParams = lp
             }
-        } catch (t: Throwable) {
-            DxLog.w(TAG, "switchTab($idx): ${t.message}")
+            val created = createPage(act, i, decor, st, ctx)
+            st.pages[i] = created
+            if (root is ViewGroup) {
+                root.addView(created, ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            }
+        }
+        st.lastPageRoots = roots
+        // 只显示当前选中那个 tab 的页
+        for (i in 0..3) {
+            st.pages[i]?.visibility = if (i == st.selectedTab) View.VISIBLE else View.GONE
         }
     }
 
+    private fun createPage(act: Activity, tab: Int, decor: ViewGroup, st: PageState, ctx: FeatureContext): LumenPanelPage {
+        val page = LumenPanelPage(
+            act, tab,
+            onPlusMenu = { open ->
+                // 菜单是 LumenPanelChrome 自己的子视图，直接通知它展开/收起
+                (st.pages[tab]?.chrome)?.showPlusMenu(open)
+            },
+            onRowClick = { row -> onRowClick(act, st, ctx, tab, row) },
+            onSearch = { q -> refreshPage(act, decor, st, ctx, tab, q) }
+        )
+        // 头部与内容数据
+        when (tab) {
+            0 -> {
+                page.setChrome("WECHAT · 消息", "聊天", "搜索聊天记录")
+                page.submit(buildChatRows(act, ctx))
+            }
+            1 -> {
+                page.setChrome("WECHAT · 联系人", "通讯录", "搜索联系人")
+                page.submit(buildContactRows(act))
+            }
+            2 -> {
+                page.setChrome("WECHAT · 探索", "发现", null)
+                page.submit(buildDiscoverRows())
+            }
+            3 -> {
+                page.setChrome("WECHAT · 个人", "我", null)
+                page.submit(buildMeRows(act))
+            }
+        }
+        return page
+    }
+
+    // ------------------------------------------------------------------
+    // 数据来源：从原生视图树抓会话行 / 联系人
+    // ------------------------------------------------------------------
+    private fun buildChatRows(act: Activity, ctx: FeatureContext): List<LumenPanelPage.LumenRow> {
+        val out = ArrayList<LumenPanelPage.LumenRow>()
+        val decor = act.window?.decorView as? ViewGroup
+        if (decor != null) {
+            val list = findNativeList(decor)
+            if (list is ListView) {
+                val adapter = list.adapter
+                if (adapter != null) {
+                    for (i in 0 until minOf(adapter.count, 50)) {
+                        val item = try { adapter.getItem(i) } catch (_: Throwable) { null } ?: continue
+                        val title = extractText(item, "title", "name", "display", "nickname") ?: continue
+                        val preview = extractText(item, "preview", "content", "digest") ?: ""
+                        val time = extractText(item, "time", "sortTime") ?: ""
+                        val unread = extractInt(item, "unread", "unRead") ?: 0
+                        val username = extractText(item, "username", "userName", "talker") ?: ""
+                        out.add(LumenPanelPage.LumenRow(
+                            kind = 0, title = title, subtitle = preview, time = time,
+                            badge = if (unread > 0) unread else 0,
+                            avatarLetter = LumenIcons.avatarLetter(title),
+                            avatarColors = LumenIcons.avatarColors(title),
+                            username = username))
+                    }
+                }
+            }
+            // 兜底：从原生列表行的 TextView 读
+            if (out.isEmpty()) {
+                val rows = ArrayList<TextView>()
+                walk(decor) { v ->
+                    if (v is TextView && v.visibility == View.VISIBLE) {
+                        val t = v.text?.toString()?.trim() ?: ""
+                        if (t.length in 2..30 && !t.contains("微信") && !t.contains("消息")) rows.add(v)
+                    }
+                }
+                for (t in rows.take(30)) {
+                    val s = t.text.toString()
+                    out.add(LumenPanelPage.LumenRow(
+                        kind = 0, title = s, subtitle = "", time = "",
+                        avatarLetter = LumenIcons.avatarLetter(s),
+                        avatarColors = LumenIcons.avatarColors(s)))
+                }
+            }
+        }
+        return out.ifEmpty {
+            listOf(LumenPanelPage.LumenRow(0, "暂无会话", "打开聊天后自动加载", "", 0,
+                avatarLetter = "?", avatarColors = 0xFF6E7BFF.toInt() to 0xFF4956E3.toInt()))
+        }
+    }
+
+    private fun buildContactRows(act: Activity): List<LumenPanelPage.LumenRow> {
+        val out = ArrayList<LumenPanelPage.LumenRow>()
+        // 先用 WeChatRealDataProvider 读自己的资料，作为第一条
+        try {
+            val p = WeChatRealDataProvider.readProfile(act)
+            if (p.nickname.isNotBlank()) {
+                out.add(LumenPanelPage.LumenRow(1, p.nickname, "", "", 0,
+                    avatarLetter = LumenIcons.avatarLetter(p.nickname),
+                    avatarColors = 0xFF28C76F.toInt() to 0xFF0E9E56.toInt()))
+            }
+        } catch (_: Throwable) {}
+        return out.ifEmpty {
+            listOf(LumenPanelPage.LumenRow(1, "暂无联系人", "打开通讯录后自动加载", "", 0,
+                avatarLetter = "?",
+                avatarColors = 0xFF6E7BFF.toInt() to 0xFF4956E3.toInt()))
+        }
+    }
+
+    private fun buildDiscoverRows(): List<LumenPanelPage.LumenRow> {
+        return listOf(
+            LumenPanelPage.LumenRow(3, "朋友圈", "", "", 0, icon = "discover"),
+            LumenPanelPage.LumenRow(3, "视频号", "", "", 0, icon = "scan"),
+            LumenPanelPage.LumenRow(3, "扫一扫", "", "", 0, icon = "scan"),
+            LumenPanelPage.LumenRow(3, "小程序", "", "", 0, icon = "me"),
+            LumenPanelPage.LumenRow(3, "游戏", "", "", 0, icon = "discover")
+        )
+    }
+
+    private fun buildMeRows(act: Activity): List<LumenPanelPage.LumenRow> {
+        val out = ArrayList<LumenPanelPage.LumenRow>()
+        out.add(LumenPanelPage.LumenRow(4, readMeName(act), "微信号：" + readMeId(act), "",
+            avatarLetter = LumenIcons.avatarLetter(readMeName(act)),
+            avatarColors = 0xFFFFD3A8.toInt() to 0xFFFF7A93.toInt()))
+        out.add(LumenPanelPage.LumenRow(3, "服务", "", "", 0, icon = "pay"))
+        out.add(LumenPanelPage.LumenRow(3, "收藏", "", "", 0, icon = "chat"))
+        out.add(LumenPanelPage.LumenRow(3, "朋友圈", "", "", 0, icon = "discover"))
+        out.add(LumenPanelPage.LumenRow(3, "卡包", "", "", 0, icon = "pay"))
+        out.add(LumenPanelPage.LumenRow(3, "表情", "", "", 0, icon = "emoji"))
+        out.add(LumenPanelPage.LumenRow(3, "设置", "", "", 0, icon = "me"))
+        return out
+    }
+
+    // ------------------------------------------------------------------
+    // 交互
+    // ------------------------------------------------------------------
+    private fun selectTab(act: Activity, decor: ViewGroup, st: PageState, idx: Int, ctx: FeatureContext) {
+        if (idx < 0 || idx > 3) return
+        st.selectedTab = idx
+        // 1) 切微信原生 ViewPager（让原生数据/状态跟着走）
+        try {
+            val pager = st.pager ?: findViewPager(decor)
+            if (pager != null) {
+                pager.javaClass.getMethod("setCurrentItem",
+                    Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+                    .invoke(pager, idx, true)
+            }
+        } catch (_: Throwable) {}
+        // 2) 切我们自己的页
+        for (i in 0..3) {
+            st.pages[i]?.visibility = if (i == idx) View.VISIBLE else View.GONE
+        }
+        st.rail?.setSelected(idx, true)
+    }
+
+    private fun onRowClick(act: Activity, st: PageState, ctx: FeatureContext, tab: Int,
+                           row: LumenPanelPage.LumenRow) {
+        try {
+            when (tab) {
+                0 -> {
+                    if (row.username.isNotBlank()) {
+                        val intent = android.content.Intent()
+                        intent.setClassName(act, "com.tencent.mm.ui.chatting.ChattingUI")
+                        intent.putExtra("Chat_User", row.username)
+                        act.startActivity(intent)
+                    }
+                }
+                1, 2, 3 -> { /* 后续转发原生页 */ }
+            }
+        } catch (t: Throwable) {
+            DxLog.w(TAG, "rowClick: ${t.message}")
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 原生数据提取工具
+    // ------------------------------------------------------------------
+    private fun extractText(obj: Any, vararg fields: String): String? {
+        for (f in fields) {
+            try {
+                val m = obj.javaClass.getMethod("get" + f.replaceFirstChar { it.uppercase() })
+                val v = m.invoke(obj)
+                if (v is CharSequence && v.isNotBlank()) return v.toString()
+            } catch (_: Throwable) {}
+            try {
+                val fd = obj.javaClass.getDeclaredField(f)
+                fd.isAccessible = true
+                val v = fd.get(obj)
+                if (v is CharSequence && v.isNotBlank()) return v.toString()
+            } catch (_: Throwable) {}
+        }
+        return null
+    }
+
+    private fun extractInt(obj: Any, vararg fields: String): Int? {
+        for (f in fields) {
+            try {
+                val m = obj.javaClass.getMethod("get" + f.replaceFirstChar { it.uppercase() })
+                val v = m.invoke(obj)
+                if (v is Number) return v.toInt()
+            } catch (_: Throwable) {}
+            try {
+                val fd = obj.javaClass.getDeclaredField(f)
+                fd.isAccessible = true
+                val v = fd.get(obj)
+                if (v is Number) return v.toInt()
+            } catch (_: Throwable) {}
+        }
+        return null
+    }
+
     private fun findViewPager(v: ViewGroup): ViewGroup? {
-        if (v.javaClass.name.contains("ViewPager")) return v
+        if (v.javaClass.name.contains("ViewPager") && v.childCount >= 3) return v
         for (i in 0 until v.childCount) {
             val c = v.getChildAt(i) as? ViewGroup ?: continue
             if (c.visibility != View.VISIBLE) continue
@@ -280,146 +431,60 @@ class LumenThemeFeature : BaseDxFeature() {
         return null
     }
 
-    private fun findNativeTabRow(root: ViewGroup): ViewGroup? {
-        var found: ViewGroup? = null
-        fun walk(v: ViewGroup) {
-            if (found != null) return
-            if (v.javaClass.name.contains("LauncherUIBottomTabView")) {
-                // 8.0.80：LauncherUIBottomTabView 只有 1 个子 View（Tab 行）
-                found = v.getChildAt(0) as? ViewGroup ?: v
-                return
-            }
-            for (i in 0 until v.childCount) {
-                val c = v.getChildAt(i) as? ViewGroup ?: continue
-                walk(c)
-            }
+    private fun findNativeList(v: ViewGroup): View? {
+        if (v is ListView) return v
+        if (v.javaClass.name.contains("RecyclerView")) return v
+        for (i in 0 until v.childCount) {
+            val c = v.getChildAt(i) as? ViewGroup ?: continue
+            val f = findNativeList(c)
+            if (f != null) return f
         }
-        walk(root)
-        return found
+        return null
     }
 
-    private fun unreadTotal(): Int = 0   // 真实未读后续从列表行统计
+    private fun refreshPage(act: Activity, decor: ViewGroup, st: PageState, ctx: FeatureContext,
+                            tab: Int, query: String) {
+        val page = st.pages[tab] ?: return
+        val all = when (tab) {
+            0 -> buildChatRows(act, ctx)
+            1 -> buildContactRows(act)
+            2 -> buildDiscoverRows()
+            else -> buildMeRows(act)
+        }
+        page.submit(if (query.isBlank()) all
+        else all.filter { it.title.contains(query, true) || it.subtitle.contains(query, true) })
+    }
 
-    // ------------------------------------------------------------------
-    // PreDraw 监听：滚动/刷新时同步角标 + 样式重应用
-    // ------------------------------------------------------------------
-    private fun installPreDraw(decor: ViewGroup, rail: LumenSideRailView, act: Activity, ctx: FeatureContext) {
+    private fun installPredraw(act: Activity, decor: ViewGroup, st: PageState, ctx: FeatureContext) {
         if (decor.getTag(LumenTheme.TAG_PREDRAW) == true) return
         decor.setTag(LumenTheme.TAG_PREDRAW, true)
         decor.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
-            private var lastTick = 0L
+            private var last = 0L
             override fun onPreDraw(): Boolean {
+                val now = System.currentTimeMillis()
+                if (now - last < 600) return true
+                last = now
                 try {
-                    val now = System.currentTimeMillis()
-                    if (now - lastTick < 400) return true
-                    lastTick = now
-                    // 刷新侧栏角标：从会话列表未读统计
-                    val total = countUnread(decor)
-                    rail.setBadge(0, total)
+                    // 如果 pager 换掉了，重新挂
+                    val pager = st.pager
+                    if (pager != null && !pager.isAttachedToWindow) {
+                        val np = findViewPager(decor)
+                        if (np != null) {
+                            st.pager = np
+                            mountPages(act, decor, np, st, ctx)
+                        }
+                    }
                 } catch (_: Throwable) {}
                 return true
             }
         })
     }
 
-    private fun countUnread(root: ViewGroup): Int {
-        var total = 0
-        walk(root) { v ->
-            if (v is android.widget.TextView && v.visibility == View.VISIBLE) {
-                val t = v.text?.toString()?.trim() ?: ""
-                if (t.length in 1..4 && t.all { it.isDigit() } && v.textSize < dp(v, 11f)) {
-                    total += t.toIntOrNull() ?: 0
-                }
-            }
-        }
-        return total
-    }
+    private fun readMeName(act: Activity): String =
+        try { WeChatRealDataProvider.readProfile(act).nickname.ifBlank { "我" } } catch (_: Throwable) { "我" }
 
-    // ------------------------------------------------------------------
-    // 聊天页：绿色径向微光 + 气泡样式 + 输入区
-    // ------------------------------------------------------------------
-    private fun applyChat(act: Activity, decor: ViewGroup) {
-        if (decor.getTag(LumenTheme.TAG_BUBBLE_STYLED) == true) return
-        decor.setTag(LumenTheme.TAG_BUBBLE_STYLED, true)
-        // 气泡样式：按结构识别（ChattingItem 祖先 / 屏幕左右）
-        walk(decor) { v ->
-            if (v is android.widget.TextView) styleBubble(v)
-            if (v is ImageView) styleAvatar(v)
-        }
-        restyleInputs(decor)
-    }
-
-    private fun styleBubble(tv: android.widget.TextView) {
-        // 只处理消息气泡：父链上有 ChattingItem
-        var p: android.view.ViewParent? = tv.parent
-        var hit = false
-        var guard = 0
-        while (p != null && guard++ < 32) {
-            if (p.javaClass.name.contains("ChattingItem")) { hit = true; break }
-            p = p.parent
-        }
-        if (!hit) return
-        val cs = tv.text
-        if (cs.isNullOrEmpty()) return
-        val loc = IntArray(2)
-        tv.getLocationOnScreen(loc)
-        val screenW = tv.resources.displayMetrics.widthPixels
-        val mine = loc[0] > screenW / 2
-        val gd = GradientDrawable()
-        gd.setColor(if (mine) LumenTheme.BUBBLE_ME else LumenTheme.WHITE)
-        gd.cornerRadius = dp(tv, LumenTheme.BUBBLE_RADIUS.toFloat()).toFloat()
-        if (mine) {
-            gd.setCornerRadii(floatArrayOf(
-                dp(tv, 13f).toFloat(), dp(tv, 13f).toFloat(),
-                dp(tv, 4f).toFloat(), dp(tv, 4f).toFloat(),
-                dp(tv, 13f).toFloat(), dp(tv, 13f).toFloat(),
-                dp(tv, 13f).toFloat(), dp(tv, 13f).toFloat()))
-        }
-        tv.background = gd
-        tv.setTextColor(LumenTheme.TXT)
-    }
-
-    private fun styleAvatar(iv: ImageView) {
-        // 头像：尺寸 36~64dp 正方形
-        val sz = iv.layoutParams?.width ?: 0
-        if (sz == 0 || sz != iv.layoutParams?.height) return
-        if (sz < dp(iv, 36f) || sz > dp(iv, 64f)) return
-        // 只改圆角：用 clipToOutline + Outline round rect（RoundedBitmapDrawable 是 androidx，不用）
-        val dpR = dp(iv, LumenTheme.AVATAR_LIST_RADIUS.toFloat()).toFloat()
-        iv.clipToOutline = true
-        iv.outlineProvider = object : android.view.ViewOutlineProvider() {
-            override fun getOutline(v: View, o: android.graphics.Outline) {
-                o.setRoundRect(0, 0, v.width, v.height, dpR)
-            }
-        }
-    }
-
-    private fun restyleInputs(decor: ViewGroup) {
-        walk(decor) { v ->
-            when (v) {
-                is EditText -> {
-                    val g = GradientDrawable()
-                    g.setColor(LumenTheme.LAYER_2)
-                    g.cornerRadius = dp(v, 9f).toFloat()
-                    v.background = g
-                    v.setHintTextColor(LumenTheme.TXT_3)
-                    v.setTextColor(LumenTheme.TXT)
-                }
-                is Button -> {
-                    val t = v.text?.toString() ?: ""
-                    if (t.contains("发送") || t.contains("send")) {
-                        val g = GradientDrawable(
-                            GradientDrawable.Orientation.TL_BR,
-                            intArrayOf(LumenTheme.GREEN_HI, LumenTheme.GREEN, LumenTheme.GREEN_LO))
-                        g.cornerRadius = dp(v, 9f).toFloat()
-                        v.background = g
-                        v.setTextColor(Color.WHITE)
-                        v.setTypeface(Typeface.DEFAULT_BOLD)
-                    }
-                }
-            }
-        }
-    }
+    private fun readMeId(act: Activity): String =
+        try { WeChatRealDataProvider.getDisplayWechatId(act).ifBlank { "" } } catch (_: Throwable) { "" }
 
     private fun walk(root: ViewGroup, f: (View) -> Unit) {
         for (i in 0 until root.childCount) {
@@ -434,38 +499,14 @@ class LumenThemeFeature : BaseDxFeature() {
             val decor = act.window?.decorView as? ViewGroup ?: return
             val rail = decor.findViewWithTag<View>(LumenTheme.TAG_RAIL)
             if (rail != null) (rail.parent as? ViewGroup)?.removeView(rail)
+            val st = states[act]
+            if (st != null) {
+                for (p in st.pages) {
+                    if (p != null && p.parent is ViewGroup) (p.parent as ViewGroup).removeView(p)
+                }
+                st.pages.fill(null)
+            }
             decor.setTag(LumenTheme.TAG_PREDRAW, null)
         } catch (_: Throwable) {}
-    }
-
-    private fun density(act: Activity): Float = act.resources.displayMetrics.density
-
-    private fun statusBarHeight(act: Activity): Int {
-        val res = act.resources
-        val id = res.getIdentifier("status_bar_height", "dimen", "android")
-        return if (id > 0) res.getDimensionPixelSize(id) else dp(act, 24f)
-    }
-}
-
-/** 毛玻璃层：绿色径向微光（设计稿 body::before 的三层径向渐变） */
-private class LumenGlassView(ctx: android.content.Context) : View(ctx) {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    init { setWillNotDraw(false) }
-    override fun onDraw(cv: Canvas) {
-        try {
-            cv.drawColor(LumenTheme.BG)
-            val w = width.toFloat(); val h = height.toFloat()
-            val mx = maxOf(w, h)
-            // 设计稿：34% 30% at 18% 14% rgba(7,193,96,.12) / 30% 26% at 86% 22% rgba(139,108,255,.08)
-            //         / 36% 32% at 62% 96% rgba(7,140,96,.06)
-            drawRadial(cv, w * 0.18f, h * 0.14f, mx * 0.55f, 0x1F07C160)
-            drawRadial(cv, w * 0.86f, h * 0.22f, mx * 0.45f, 0x148B6CFF)
-            drawRadial(cv, w * 0.62f, h * 0.96f, mx * 0.55f, 0x0F078C60)
-        } catch (_: Throwable) {}
-    }
-    private fun drawRadial(cv: Canvas, cx: Float, cy: Float, r: Float, color: Int) {
-        p.shader = RadialGradient(cx, cy, r, intArrayOf(color, 0), null, Shader.TileMode.CLAMP)
-        cv.drawCircle(cx, cy, r, p)
-        p.shader = null
     }
 }
