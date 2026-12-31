@@ -109,9 +109,9 @@ internal class LumenSideRailView(
     private fun railsPx() = railWidthPx()
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val w = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY)
-            MeasureSpec.getSize(widthMeasureSpec) else railsPx().toInt()
-        setMeasuredDimension(w, MeasureSpec.getSize(heightMeasureSpec))
+        val w = if (View.MeasureSpec.getMode(widthMeasureSpec) == View.MeasureSpec.EXACTLY)
+            View.MeasureSpec.getSize(widthMeasureSpec) else railsPx().toInt()
+        setMeasuredDimension(w, View.MeasureSpec.getSize(heightMeasureSpec))
     }
 
     override fun onDraw(cv: Canvas) {
